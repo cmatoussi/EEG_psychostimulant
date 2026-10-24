@@ -58,6 +58,9 @@ def _net(model, y_tr, max_epochs, device):
     cw_t = torch.as_tensor(cw, dtype=torch.float32).to(device)
     return NeuralNetClassifier(
         module=model, device=device, max_epochs=max_epochs, lr=LR, batch_size=BATCH,
+        # the loader default is shuffle=False, and the data arrive subject-blocked:
+        # at epoch level an unshuffled batch is one subject, hence one class
+        iterator_train__shuffle=True,
         optimizer=AdamWScheduleFree, optimizer__weight_decay=0.01,
         criterion=nn.CrossEntropyLoss, criterion__weight=cw_t,
         train_split=None, callbacks=[_SFTrainMode()], verbose=0)
