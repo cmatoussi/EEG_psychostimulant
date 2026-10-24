@@ -31,8 +31,10 @@ LR = 1e-3
 
 
 def _build(model_key, n_chans, n_times, n_out):
-    from braindecode.models import EEGNetv4, ShallowFBCSPNet
-    cls = {"eegnet": EEGNetv4, "shallow": ShallowFBCSPNet}[model_key]
+    import braindecode.models as bdm
+    # braindecode >=1.6 renamed EEGNetv4 to EEGNet
+    eegnet = getattr(bdm, "EEGNetv4", None) or bdm.EEGNet
+    cls = {"eegnet": eegnet, "shallow": bdm.ShallowFBCSPNet}[model_key]
     try:
         return cls(n_chans=n_chans, n_outputs=n_out, n_times=n_times)
     except TypeError:   # older braindecode argument names
