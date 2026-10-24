@@ -19,7 +19,7 @@ Results saved to permute_testing.csv (one row per test).
 """
 
 import pickle
-import sys
+import os, sys
 from itertools import combinations
 from pathlib import Path
 
@@ -28,7 +28,7 @@ import pandas as pd
 from scipy.stats import wilcoxon
 from sklearn.metrics import roc_auc_score
 
-sys.path.insert(0, "/home/mat/projects/coco-pipe")
+sys.path.insert(0, os.environ.get("COCO_PIPE_PATH", "/home/mat/projects/coco-pipe"))
 from coco_pipe.decoding.stats import (
     assess_paired_comparison,
     assess_post_hoc_permutation,

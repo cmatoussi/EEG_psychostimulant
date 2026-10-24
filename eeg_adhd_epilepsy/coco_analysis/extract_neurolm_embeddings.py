@@ -28,12 +28,12 @@ Usage (main env has torch/einops/mne; add the NeuroLM repo to PYTHONPATH):
         --out-dir /home/mat/scratch/results/extraceted_embeddings_files/moirai/../neurolm
 """
 from __future__ import annotations
-import argparse, json, re, sys
+import os, argparse, json, re, sys
 from pathlib import Path
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, "/home/mat/projects/coco-pipe")
+sys.path.insert(0, os.environ.get("COCO_PIPE_PATH", "/home/mat/projects/coco-pipe"))
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, "/home/mat/projects/NeuroLM")
 import run_analysis as ra  # noqa: E402

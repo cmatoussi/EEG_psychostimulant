@@ -30,7 +30,7 @@ Usage:
     python extract_moirai_embeddings.py --condition EO_baseline
 """
 from __future__ import annotations
-import argparse, json, sys, types
+import os, argparse, json, sys, types
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -52,7 +52,7 @@ def _install_shims():
     sys.modules["uni2ts.model.moirai"] = pkg
 
 
-sys.path.insert(0, "/home/mat/projects/coco-pipe")
+sys.path.insert(0, os.environ.get("COCO_PIPE_PATH", "/home/mat/projects/coco-pipe"))
 sys.path.insert(0, "/home/mat/uni2ts/src")
 sys.path.insert(0, "/home/mat/.local/lib/python3.11/site-packages")
 sys.path.insert(0, str(Path(__file__).parent))

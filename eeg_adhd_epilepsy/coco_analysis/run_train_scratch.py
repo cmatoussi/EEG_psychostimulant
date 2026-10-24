@@ -14,12 +14,12 @@ Usage:
         --level subject --out-dir .../clean_results/finetuning
 """
 from __future__ import annotations
-import argparse, sys
+import os, argparse, sys
 from pathlib import Path
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, "/home/mat/projects/coco-pipe")
+sys.path.insert(0, os.environ.get("COCO_PIPE_PATH", "/home/mat/projects/coco-pipe"))
 sys.path.insert(0, str(Path(__file__).parent))
 from run_analysis import (  # noqa: E402
     load_eeg_epochs, normalize_label_df, resolve_label_csv, smoke_subset)
