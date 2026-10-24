@@ -199,7 +199,14 @@ def _load_embeddings(model, condition, label_df, level="epoch", target="epilepsy
         base = f"{FEATDIR_HC}/sensor_{lvl}_features"
         df = pd.read_csv(f"{base}.csv", low_memory=False)
         df = df[df["condition"] == condition].copy()
-        feats = [c for c in json.load(open(f"{base}_feature_columns.json")) if c in df.columns]
+        sidecar = Path(f"{base}_feature_columns.json")
+        if sidecar.exists():
+            feats = [c for c in json.load(open(sidecar)) if c in df.columns]
+        else:
+            # sidecar lost in a shared-drive reorg; per-sensor feature columns are
+            # exactly those containing "ch-" (verified identical: 2888 features)
+            feats = [c for c in df.columns if "ch-" in c]
+            print(f"  sidecar missing ({sidecar.name}); using {len(feats)} 'ch-' columns", flush=True)
         df["study_id"] = df["study_id"].astype(str)
         df = df.drop(columns=[c for c in (target,) if c in df.columns])  # take label from label_df
         lab = label_df[["study_id", target]].drop_duplicates("study_id").copy()
