@@ -17,13 +17,13 @@ base encoder (LoRA-injected, grad flows through the adapters) -> mean-pool ->
 Linear head -> logits.
 """
 from __future__ import annotations
-import argparse, sys
+import os, argparse, json, sys
 from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
 
-sys.path.insert(0, "/home/mat/projects/coco-pipe")
+sys.path.insert(0, os.environ.get("COCO_PIPE_PATH", "/home/mat/projects/coco-pipe"))
 sys.path.insert(0, str(Path(__file__).parent))
 import run_analysis as ra  # noqa: E402
 
@@ -174,8 +174,9 @@ def _sf_opt(params, lr):
 
 
 def train_eval(model_key, cfg, strategy, Xtr, ytr, Xte, device, batch=16, max_epochs=MAX_EPOCHS,
-               random_init=False):
-    """Train LoRA on (Xtr, ytr); return P(class=1) on Xte. Scoring is done by ft_cv."""
+               random_init=False, loss_log=None):
+    """Train LoRA on (Xtr, ytr); return P(class=1) on Xte. Scoring is done by ft_cv.
+    If loss_log is a dict, per-epoch mean train losses are stored under 'lp'/'ft'."""
     from sklearn.utils.class_weight import compute_class_weight
     net = build_model(model_key, cfg, random_init=random_init).to(device)
 
@@ -184,7 +185,7 @@ def train_eval(model_key, cfg, strategy, Xtr, ytr, Xte, device, batch=16, max_ep
 
     backbone = net.enc if model_key == "neurolm" else net.moirai
 
-    def _phase(train_head_only, epochs, lr):
+    def _phase(train_head_only, epochs, lr, phase_key):
         for p in lora_params(backbone):
             p.requires_grad_(not train_head_only)   # LP: freeze LoRA; FT: unfreeze
         for p in net.head.parameters():
@@ -195,19 +196,23 @@ def train_eval(model_key, cfg, strategy, Xtr, ytr, Xte, device, batch=16, max_ep
         net.train(); opt.train() if hasattr(opt, "train") else None
         for _ in range(epochs):
             perm = torch.randperm(len(Xt))
+            losses = []
             for i in range(0, len(Xt), batch):
                 idx = perm[i:i + batch]
                 xb = Xt[idx].to(device); yb = yt[idx].to(device)
                 opt.zero_grad()
                 loss = crit(net(xb), yb)
                 loss.backward(); opt.step()
+                losses.append(float(loss.detach()))
+            if loss_log is not None:
+                loss_log.setdefault(phase_key, []).append(float(np.mean(losses)))
         if hasattr(opt, "eval"):
             opt.eval()
         return opt
 
     if strategy == "lp_ft":
-        _phase(True, LP_EPOCHS, cfg["lr"])          # linear probe: head only
-    _phase(False, max_epochs, cfg["lr"])            # ft: LoRA (+head) unfrozen
+        _phase(True, LP_EPOCHS, cfg["lr"], "lp")    # linear probe: head only
+    _phase(False, max_epochs, cfg["lr"], "ft")      # ft: LoRA (+head) unfrozen
 
     # inference
     net.eval()
@@ -253,13 +258,21 @@ def run_finetune(args):
     X, y, groups = load_data(args.condition, args.level, args.label_csv, smoke=smoke)
     print(f"  data {X.shape} classes={np.bincount(y).tolist()} subj={len(np.unique(groups))}", flush=True)
 
+    model_out = f"{args.model}_random_encoder" if getattr(args, "random_init", False) else args.model
+    loss_dir = Path(args.out_dir) / "losses" / f"{model_out}_{cshort}_{args.strategy}_{args.level}"
+
     def fit_predict(X_tr, y_tr, X_te, strategy, k):
         torch.manual_seed(42 + k)   # same init per fold across strategies
-        return train_eval(args.model, cfg, strategy, X_tr, y_tr, X_te, dev,
-                          batch=args.batch, max_epochs=MAX_EPOCHS,
-                          random_init=getattr(args, "random_init", False))
+        loss_log = {}
+        proba = train_eval(args.model, cfg, strategy, X_tr, y_tr, X_te, dev,
+                           batch=args.batch, max_epochs=MAX_EPOCHS,
+                           random_init=getattr(args, "random_init", False),
+                           loss_log=loss_log)
+        loss_dir.mkdir(parents=True, exist_ok=True)
+        with open(loss_dir / f"fold{k}.json", "w") as fh:
+            json.dump(loss_log, fh, indent=1)
+        return proba
 
-    model_out = f"{args.model}_random_encoder" if getattr(args, "random_init", False) else args.model
     ft_cv.run_cv(model_out, cshort, args.strategy, args.level, args.out_dir,
                  args.label_csv, X, y, groups, fit_predict, n_splits=2 if smoke else 5)
 

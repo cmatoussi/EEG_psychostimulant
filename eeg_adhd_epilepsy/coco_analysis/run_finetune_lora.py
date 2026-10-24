@@ -20,12 +20,12 @@ Usage:
         --strategy lp_ft --level subject --out-dir .../ray_tuned/lp_ft_subject
 """
 from __future__ import annotations
-import argparse, sys
+import os, argparse, json, sys
 from pathlib import Path
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, "/home/mat/projects/coco-pipe")
+sys.path.insert(0, os.environ.get("COCO_PIPE_PATH", "/home/mat/projects/coco-pipe"))
 sys.path.insert(0, str(Path(__file__).parent))
 from run_analysis import (  # noqa: E402
     load_eeg_epochs, normalize_label_df, resolve_label_csv, _prep_model_data)
@@ -85,13 +85,30 @@ def _sf_net(backend, y_tr, lr, max_epochs):
     return NeuralNetClassifier(
         module=backend._get_skorch_module(), module__backend=backend, module__output_dim=out_dim,
         device=backend._device, max_epochs=max_epochs, lr=lr, batch_size=BATCH,
+        # the loader default is shuffle=False, and the data arrive subject-blocked:
+        # at epoch level an unshuffled batch is one subject, hence one class
+        iterator_train__shuffle=True,
         optimizer=AdamWScheduleFree, optimizer__weight_decay=0.01,
         criterion=nn.CrossEntropyLoss, criterion__weight=cw_t,
         train_split=None, callbacks=[_SFTrainMode()], verbose=0)
 
 
-def _fit(backend, X_tr, y_tr, cfg, strategy):
-    """Fit with Schedule-Free AdamW; lp_ft does the two-phase LP->LoRA schedule."""
+def _phase_input(backend, X_adapted):
+    """Bring resampled microvolt epochs to the model's native input for the
+    backend's CURRENT train mode. New coco-pipe applies the full convention
+    (montage, reference, scale, normalization, clip) via _native_input, which
+    keys off backend._train_mode -- e.g. REVE is z-scored when frozen but fed
+    units of 100 uV when the backbone trains, so this must run per phase, not
+    once. Old coco-pipe only had the montage step (_construct_channels)."""
+    fn = getattr(backend, "_native_input", None) or getattr(backend, "_construct_channels", None)
+    return fn(X_adapted) if fn is not None else X_adapted
+
+
+def _fit(backend, X_adapted, y_tr, cfg, strategy, loss_log=None):
+    """Fit with Schedule-Free AdamW; lp_ft does the two-phase LP->LoRA schedule.
+    X_adapted is resampled but NOT yet input-conventioned; each phase applies
+    _phase_input under its own train mode. If loss_log is a dict, per-epoch
+    train losses are stored under 'lp'/'ft'."""
     out_dim = int(np.unique(y_tr).size)
     try:
         backend.reset_head(out_dim)          # once, before any phase
@@ -116,7 +133,9 @@ def _fit(backend, X_tr, y_tr, cfg, strategy):
         saved = backend._train_mode; backend._train_mode = "frozen"
         try:
             lp = _sf_net(backend, y_tr, cfg["lr"], LP_EPOCHS)
-            lp.fit(X_tr, y_tr)
+            lp.fit(_phase_input(backend, X_adapted), y_tr)
+            if loss_log is not None:
+                loss_log["lp"] = [float(h["train_loss"]) for h in lp.history]
             if hasattr(lp.optimizer_, "eval"):
                 lp.optimizer_.eval()         # bake averaged head weights before phase 2
         finally:                             # restore even if the LP phase fails
@@ -125,7 +144,9 @@ def _fit(backend, X_tr, y_tr, cfg, strategy):
             backend._train_mode = saved
 
     net = _sf_net(backend, y_tr, cfg["lr"], MAX_EPOCHS)
-    net.fit(X_tr, y_tr)
+    net.fit(_phase_input(backend, X_adapted), y_tr)
+    if loss_log is not None:
+        loss_log["ft"] = [float(h["train_loss"]) for h in net.history]
     if hasattr(net.optimizer_, "eval"):
         net.optimizer_.eval()                # schedule-free: eval weights for inference
     return net
@@ -185,6 +206,9 @@ def main():
     if args.model in {"labram", "bendr"}:
         bkw["interpolate_channels"] = True
 
+    model_out = f"{args.model}_random_encoder" if args.random_init else args.model
+    loss_dir = Path(args.out_dir) / "losses" / f"{model_out}_{cshort}_{args.strategy}_{args.level}"
+
     def fit_predict(X_tr, y_tr, X_te, strategy, k):
         import torch
         torch.manual_seed(42 + k)   # same init per fold across strategies
@@ -196,15 +220,17 @@ def main():
             n_reset = _random_reinit(backend)
             if k == 0:
                 print(f"  random-init: reset {n_reset} backbone modules", flush=True)
-        # prepared.adapt() resamples/interpolates but does NOT apply the fixed-montage
-        # channel construction (e.g. BIOT's 19->16 bipolar derivation) -- that lives in
-        # backend.fit()/predict_proba() which this driver bypasses. Apply it here so the
-        # model sees its native channel count (fixes BIOT IndexError; no-op otherwise).
-        _native = getattr(backend, "_construct_channels", lambda z: z)
-        net = _fit(backend, _native(prepared.adapt(X_tr)), y_tr, cfg, strategy)
-        return net.predict_proba(_native(prepared.adapt(X_te)))[:, 1]
+        # prepared.adapt() only resamples; the montage construction and input
+        # conventions live in backend.fit()/predict_proba(), which this driver
+        # bypasses -- apply them via _phase_input (per training phase in _fit,
+        # and here for inference under the final train mode).
+        loss_log = {}
+        net = _fit(backend, prepared.adapt(X_tr), y_tr, cfg, strategy, loss_log)
+        loss_dir.mkdir(parents=True, exist_ok=True)
+        with open(loss_dir / f"fold{k}.json", "w") as fh:
+            json.dump(loss_log, fh, indent=1)
+        return net.predict_proba(_phase_input(backend, prepared.adapt(X_te)))[:, 1]
 
-    model_out = f"{args.model}_random_encoder" if args.random_init else args.model
     ft_cv.run_cv(model_out, cshort, args.strategy, args.level, args.out_dir,
                  args.label_csv, X, y, groups, fit_predict, n_splits=n_splits)
 
