@@ -18,7 +18,7 @@ threshold) / oracle(test-optimal). Output = the embedding_performance COLUMNS
 schema, one CSV per (cohort-group) invocation.
 """
 from __future__ import annotations
-import argparse, json, warnings
+import argparse, json, os, warnings
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -42,8 +42,12 @@ import pooled_metrics
 import cohort_balance
 from run_embedding_cohorts import COHORT_GROUPS
 
-EMB_FM = ("/home/mat/projects/rrg-kjerbi/shared/eeg-adhdh-epilepsy/BIDS/derivatives/"
-          "signal_features/eeg_foundation_embeddings/combined")
+# EMB_FM_DIR overrides the shared-drive embeddings, e.g. to probe the
+# corrected-convention re-extraction in scratch.
+EMB_FM = os.environ.get(
+    "EMB_FM_DIR",
+    "/home/mat/projects/rrg-kjerbi/shared/eeg-adhdh-epilepsy/BIDS/derivatives/"
+    "signal_features/eeg_foundation_embeddings/combined")
 EMB_TS = "/home/mat/scratch/results/extraceted_embeddings_files"  # moirai / neurolm
 N_OUTER = 5
 
