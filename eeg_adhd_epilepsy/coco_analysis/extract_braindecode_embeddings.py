@@ -76,7 +76,9 @@ def main():
     df = pd.DataFrame(E, columns=[f"embedding_{i}" for i in range(E.shape[1])])
     df.insert(0, "study_id", groups)
     df.insert(1, "window_index", np.asarray(res.window_index))
-    f = out / f"{args.model}_{cshort}_epoch_embeddings.csv"
+    # full condition name (e.g. EC_baseline) -- the probes build the filename
+    # from it, matching the shared-drive convention
+    f = out / f"{args.model}_{args.condition}_epoch_embeddings.csv"
     df.to_csv(f, index=False)
     print(f"--> wrote {f} ({len(df)} rows)", flush=True)
 
