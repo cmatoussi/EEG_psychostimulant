@@ -18,6 +18,7 @@ import argparse
 import base64
 import io
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -43,8 +44,10 @@ import pooled_metrics  # noqa: E402
 import cohort_balance  # noqa: E402
 import cohorts  # noqa: E402
 
-FEATDIR = ("/home/mat/projects/rrg-kjerbi/shared/eeg-adhdh-epilepsy/BIDS/derivatives/"
-           "signal_features/descriptors/combined")
+FEATDIR = os.environ.get(
+    "HC_FEAT_DIR",
+    "/home/mat/projects/rrg-kjerbi/shared/eeg-adhdh-epilepsy/BIDS/derivatives/"
+    "signal_features/descriptors/combined")
 CONDITIONS = ["EO_baseline", "EC_baseline"]
 N_SPLITS = 5
 SFS_N = 20

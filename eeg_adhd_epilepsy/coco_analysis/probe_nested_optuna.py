@@ -187,9 +187,13 @@ def grid_search_head(head, X, y, g, folds):
     return {}   # dummy
 
 
-# handcrafted sensor-feature matrices (separate feature sets per level)
-FEATDIR_HC = ("/home/mat/projects/rrg-kjerbi/shared/eeg-adhdh-epilepsy/BIDS/derivatives/"
-              "signal_features/descriptors/combined")
+# handcrafted sensor-feature matrices (separate feature sets per level).
+# HC_FEAT_DIR overrides the (retired) shared-drive descriptors tree, e.g. to
+# probe the descriptors_base-derived rebuild in scratch.
+FEATDIR_HC = os.environ.get(
+    "HC_FEAT_DIR",
+    "/home/mat/projects/rrg-kjerbi/shared/eeg-adhdh-epilepsy/BIDS/derivatives/"
+    "signal_features/descriptors/combined")
 
 
 # ------------- data -------------
@@ -327,6 +331,9 @@ def main():
     # fast heads first so incremental writes bank them before slow RF/SVM (which,
     # for averaged_predictions/epoch, fit on 35-50k windows) risk timing out.
     ap.add_argument("--heads", nargs="+", default=["dummy", "logreg", "histgb", "rf", "svm"])
+    ap.add_argument("--save-preds", action="store_true",
+                    help="dump per-fold held-out (y, prob, groups) tuples per "
+                         "cohort/agg/head to preds_{tag}_{model}.pkl next to the CSV")
     ap.add_argument("--n-trials", type=int, default=40)
     ap.add_argument("--inner-folds", type=int, default=3)
     ap.add_argument("--search", default="grid", choices=["grid", "optuna"],
@@ -399,6 +406,7 @@ def main():
                 continue  # skip small/redundant (matches the other sweeps)
             cohorts[f"{gname}:{ckey}"] = spec
     rows, trials = [], []
+    preds_store = {}
 
     def _flush():
         # subject: out/{avg_epochs|avg_predictions}/{cohort_group}/{cond}/results_{tag}_{model}.csv
@@ -449,6 +457,8 @@ def main():
                                  **{c: np.nan for c in COLUMNS if c.endswith(("_mean", "_std"))}})
                     continue
                 trials.append({"cohort": ckey, "aggregation": agg, "head": head, "folds": cfgs})
+                if args.save_preds:
+                    preds_store.setdefault((gname, agg), {})[(subdir, head)] = fa
                 mt = _metrics(fa)
                 if mt is None:                       # pooled preds had <2 classes
                     rows.append({**ids, "aggregation": agg, "head": head, "status": "degenerate",
@@ -463,6 +473,16 @@ def main():
                       f"youden={mt['youden_threshold_balanced_accuracy'][0]}", flush=True)
                 _flush()   # flush after every head
     _flush()
+    if args.save_preds:
+        import pickle
+        for (gname_, agg_), d_ in preds_store.items():
+            sub_ = "avg_epochs" if agg_ == "averaged_epochs" else (
+                "avg_predictions" if agg_ == "averaged_predictions" else "")
+            pdir = Path(out) / sub_ / gname_ / args.condition if sub_ else Path(out) / gname_ / args.condition
+            pdir.mkdir(parents=True, exist_ok=True)
+            with open(pdir / f"preds_{tag}_{args.model}.pkl", "wb") as fh_:
+                pickle.dump(d_, fh_)
+            print(f"  saved preds -> {pdir}/preds_{tag}_{args.model}.pkl", flush=True)
     print(f"--> wrote {out}/{{group}}/{args.condition}/results_{tag}_{args.model}.csv "
           f"({len(rows)} rows total)", flush=True)
 

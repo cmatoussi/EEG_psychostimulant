@@ -44,6 +44,9 @@ def main():
     ap.add_argument("--batch", type=int, default=64,
                     help="forward batch size (lower for LaBraM's 3000-sample windows)")
     ap.add_argument("--smoke", action="store_true", help="10-subject crash check")
+    ap.add_argument("--random-init", action="store_true",
+                    help="architecture-only ablation: random weights (pretrained=False, "
+                         "seed 0); outputs under {model}_random_encoder")
     args = ap.parse_args()
     args.label_csv = resolve_label_csv(args.condition, args.label_csv)
     cshort = args.condition.replace("_baseline", "")
@@ -61,7 +64,11 @@ def main():
     X, y, groups, ch_names = _prep_model_data(X, y, groups, args.model, config["signal"])
     print(f"[{args.model}/{cshort}] data {X.shape} subjects={len(np.unique(groups))}", flush=True)
 
-    extractor = FoundationEmbeddingExtractor(args.model, device="auto", batch_size=args.batch)
+    ekw = {}
+    if args.random_init:
+        ekw = {"pretrained": False, "seed": 0}
+    extractor = FoundationEmbeddingExtractor(args.model, device="auto",
+                                             batch_size=args.batch, **ekw)
     res = extractor.extract(
         X.astype(np.float32),
         signal_metadata=SignalMetadata(sfreq=float(config["signal"]["sfreq"]),
@@ -78,7 +85,8 @@ def main():
     df.insert(1, "window_index", np.asarray(res.window_index))
     # full condition name (e.g. EC_baseline) -- the probes build the filename
     # from it, matching the shared-drive convention
-    f = out / f"{args.model}_{args.condition}_epoch_embeddings.csv"
+    mname = f"{args.model}_random_encoder" if args.random_init else args.model
+    f = out / f"{mname}_{args.condition}_epoch_embeddings.csv"
     df.to_csv(f, index=False)
     print(f"--> wrote {f} ({len(df)} rows)", flush=True)
 
