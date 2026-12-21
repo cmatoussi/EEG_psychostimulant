@@ -187,6 +187,11 @@ def main():
 
     label_csv = resolve_label_csv(args.condition, args.label_csv)
     cshort = args.condition.replace("_baseline", "")
+    done = Path(args.out_dir) / f"nested_{args.model}_{cshort}_fold{args.fold}.json"
+    if done.exists() and not args.smoke:
+        # dual-cluster dedup: requeues/duplicates exit free
+        print(f"SKIP: {done} already exists", flush=True)
+        return
     batch = args.batch or DEFAULT_BATCH.get(args.model, 32)
     n_outer = 2 if args.smoke else 5
     screen_ep, full_ep = (1, 2) if args.smoke else (SCREEN_EPOCHS, FULL_EPOCHS)
