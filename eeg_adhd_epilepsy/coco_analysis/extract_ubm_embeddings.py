@@ -63,22 +63,37 @@ def build_models(size: str, random_init: bool):
     return proc, enc
 
 
-def embed_subject(proc, enc, X_subj: np.ndarray, montage) -> np.ndarray:
-    """X_subj (n_epochs, 19, 2000) -> (n_epochs, 768)."""
-    import mne, torch
-    cont = np.concatenate(list(X_subj), axis=1)
-    # UBM's 0.1 Hz highpass needs a 33 s FIR: tile short recordings to >=40 s.
-    # Exact repetition leaves each channel's median/IQR (their robust scaling)
-    # unchanged; windows are still taken only at the real epoch offsets.
+def subject_windows(proc, X_subj: np.ndarray, ch_names, montage,
+                    window_s=None):
+    """One processor call for a subject: concatenate their epochs
+    (n_epochs, n_ch, 2000) into a continuous pseudo-raw and take one window_s
+    window at each epoch onset. The single place the recording-level
+    preprocessing workaround lives (home + zenodo, extraction + FT all route
+    through here).
+
+    UBM's 0.1 Hz highpass needs a 33 s FIR: recordings <40 s are tiled first.
+    Exact repetition leaves each channel's median/IQR (their robust scaling)
+    unchanged; windows are still taken only at the real epoch offsets.
+
+    Returns the processor inputs dict (x, channel_positions, ...)."""
+    import mne
+    window_s = WINDOW_S if window_s is None else window_s
+    cont = np.concatenate(list(np.asarray(X_subj, dtype=np.float64)), axis=1)
     min_len = int(40.0 * 200.0)
     if cont.shape[1] < min_len:
         reps = int(np.ceil(min_len / cont.shape[1]))
         cont = np.tile(cont, reps)
-    info = mne.create_info(CH19, 200.0, "eeg")
+    info = mne.create_info(list(ch_names), 200.0, "eeg")
     raw = mne.io.RawArray(cont, info, verbose="ERROR")
     raw.set_montage(montage, match_case=False)
     starts = [EPOCH_S * k for k in range(len(X_subj))]
-    inputs = proc(raw, starts=starts, duration=WINDOW_S)
+    return proc(raw, starts=starts, duration=window_s)
+
+
+def embed_subject(proc, enc, X_subj: np.ndarray, montage, ch_names=CH19) -> np.ndarray:
+    """X_subj (n_epochs, n_ch, 2000) -> (n_epochs, 768) token means."""
+    import torch
+    inputs = subject_windows(proc, X_subj, ch_names, montage)
     with torch.no_grad():
         tokens = enc(**inputs)
     return tokens.mean(dim=1).cpu().numpy().astype(np.float32)

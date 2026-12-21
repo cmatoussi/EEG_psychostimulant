@@ -37,8 +37,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import run_analysis as ra  # noqa: E402
 from finetune_tslm_lora import (  # noqa: E402
-    LORA, MAX_EPOCHS, LP_EPOCHS, inject_lora, lora_params, _sf_opt,
-    _random_reinit)
+    LORA, MAX_EPOCHS, inject_lora, fit_predict_net, _random_reinit)
 import extract_ubm_embeddings as ex  # noqa: E402
 
 CH19 = ex.CH19
@@ -69,15 +68,7 @@ def load_ubm_windows(condition, label_csv=None, smoke=False):
     xs, pos = [], None
     for s in np.unique(groups):
         m = groups == s
-        cont = np.concatenate(list(X[m]), axis=1)
-        min_len = int(40.0 * 200.0)
-        if cont.shape[1] < min_len:
-            cont = np.tile(cont, int(np.ceil(min_len / cont.shape[1])))
-        info = mne.create_info(CH19, 200.0, "eeg")
-        raw = mne.io.RawArray(cont, info, verbose="ERROR")
-        raw.set_montage(montage, match_case=False)
-        starts = [ex.EPOCH_S * k for k in range(int(m.sum()))]
-        inputs = proc(raw, starts=starts, duration=ex.WINDOW_S)
+        inputs = ex.subject_windows(proc, X[m], CH19, montage)
         xs.append(inputs["x"].numpy().astype(np.float32))
         if pos is None:
             pos = inputs["channel_positions"][0].numpy().astype(np.float32)
@@ -118,55 +109,16 @@ class UBMClassifier(nn.Module):
         return self.head(tokens.mean(dim=1))
 
 
-# ------------------------- training (tslm recipe) -------------------------
+# ------------------------- training (shared tslm recipe) -------------------------
 def train_eval(cfg, strategy, positions, Xtr, ytr, Xte, device, batch=16,
                max_epochs=MAX_EPOCHS, size="base", random_init=False,
                loss_log=None):
-    from sklearn.utils.class_weight import compute_class_weight
+    """Build the UBM wrapper and run the shared LP-FT loop (finetune_tslm_lora)."""
     net = UBMClassifier(cfg["r"], cfg["alpha"], cfg["dropout"], positions,
                         size=size, random_init=random_init).to(device)
-    cw = compute_class_weight("balanced", classes=np.unique(ytr), y=ytr)
-    crit = nn.CrossEntropyLoss(weight=torch.tensor(cw, dtype=torch.float32,
-                                                   device=device))
-
-    def _phase(train_head_only, epochs, lr, phase_key):
-        for p in lora_params(net.enc):
-            p.requires_grad_(not train_head_only)
-        for p in net.head.parameters():
-            p.requires_grad_(True)
-        opt = _sf_opt([p for p in net.parameters() if p.requires_grad], lr)
-        Xt = torch.as_tensor(Xtr, dtype=torch.float32)
-        yt = torch.as_tensor(ytr, dtype=torch.long)
-        net.train()
-        if hasattr(opt, "train"):
-            opt.train()
-        for _ in range(epochs):
-            perm = torch.randperm(len(Xt))
-            losses = []
-            for i in range(0, len(Xt), batch):
-                idx = perm[i:i + batch]
-                xb = Xt[idx].to(device); yb = yt[idx].to(device)
-                opt.zero_grad()
-                loss = crit(net(xb), yb)
-                loss.backward(); opt.step()
-                losses.append(float(loss.detach()))
-            if loss_log is not None:
-                loss_log.setdefault(phase_key, []).append(float(np.mean(losses)))
-        if hasattr(opt, "eval"):
-            opt.eval()
-
-    if strategy == "lp_ft":
-        _phase(True, LP_EPOCHS, cfg["lr"], "lp")
-    _phase(False, max_epochs, cfg["lr"], "ft")
-
-    net.eval()
-    proba = []
-    Xt = torch.as_tensor(Xte, dtype=torch.float32)
-    with torch.no_grad():
-        for i in range(0, len(Xt), batch):
-            xb = Xt[i:i + batch].to(device)
-            proba.append(torch.softmax(net(xb), dim=1)[:, 1].float().cpu().numpy())
-    return np.concatenate(proba)
+    return fit_predict_net(net, net.enc, strategy, Xtr, ytr, Xte, device,
+                           cfg["lr"], batch=batch, max_epochs=max_epochs,
+                           loss_log=loss_log)
 
 
 def main():

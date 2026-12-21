@@ -178,17 +178,16 @@ def _sf_opt(params, lr):
     return AdamWScheduleFree(params, lr=lr, weight_decay=0.01)
 
 
-def train_eval(model_key, cfg, strategy, Xtr, ytr, Xte, device, batch=16, max_epochs=MAX_EPOCHS,
-               random_init=False, loss_log=None, ch_names=None):
-    """Train LoRA on (Xtr, ytr); return P(class=1) on Xte. Scoring is done by ft_cv.
+def fit_predict_net(net, backbone, strategy, Xtr, ytr, Xte, device, lr,
+                    batch=16, max_epochs=MAX_EPOCHS, loss_log=None):
+    """Shared LoRA LP-FT loop (used by every manual-LoRA driver: MOIRAI,
+    NeuroLM, UBM). `net` must expose a trainable .head and forward(X)->logits;
+    `backbone` is its LoRA-injected encoder. Trains on (Xtr, ytr) and returns
+    P(class=1) on Xte; scoring is done by the caller (ft_cv / zenodo scripts).
     If loss_log is a dict, per-epoch mean train losses are stored under 'lp'/'ft'."""
     from sklearn.utils.class_weight import compute_class_weight
-    net = build_model(model_key, cfg, random_init=random_init, ch_names=ch_names).to(device)
-
     cw = compute_class_weight("balanced", classes=np.unique(ytr), y=ytr)
     crit = nn.CrossEntropyLoss(weight=torch.tensor(cw, dtype=torch.float32, device=device))
-
-    backbone = net.enc if model_key == "neurolm" else net.moirai
 
     def _phase(train_head_only, epochs, lr, phase_key):
         for p in lora_params(backbone):
@@ -216,8 +215,8 @@ def train_eval(model_key, cfg, strategy, Xtr, ytr, Xte, device, batch=16, max_ep
         return opt
 
     if strategy == "lp_ft":
-        _phase(True, LP_EPOCHS, cfg["lr"], "lp")    # linear probe: head only
-    _phase(False, max_epochs, cfg["lr"], "ft")      # ft: LoRA (+head) unfrozen
+        _phase(True, LP_EPOCHS, lr, "lp")    # linear probe: head only
+    _phase(False, max_epochs, lr, "ft")      # ft: LoRA (+head) unfrozen
 
     # inference
     net.eval()
@@ -229,6 +228,15 @@ def train_eval(model_key, cfg, strategy, Xtr, ytr, Xte, device, batch=16, max_ep
             p = torch.softmax(net(xb), dim=1)[:, 1]
             proba.append(p.float().cpu().numpy())
     return np.concatenate(proba)
+
+
+def train_eval(model_key, cfg, strategy, Xtr, ytr, Xte, device, batch=16, max_epochs=MAX_EPOCHS,
+               random_init=False, loss_log=None, ch_names=None):
+    """Build the MOIRAI/NeuroLM wrapper and run the shared LP-FT loop."""
+    net = build_model(model_key, cfg, random_init=random_init, ch_names=ch_names).to(device)
+    backbone = net.enc if model_key == "neurolm" else net.moirai
+    return fit_predict_net(net, backbone, strategy, Xtr, ytr, Xte, device, cfg["lr"],
+                           batch=batch, max_epochs=max_epochs, loss_log=loss_log)
 
 
 def _avg_by_subject(X, y, groups):
