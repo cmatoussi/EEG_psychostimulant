@@ -130,13 +130,18 @@ class MoiraiClassifier(nn.Module):
 # ------------------------- NeuroLM wrapper -------------------------
 class NeuroLMClassifier(nn.Module):
     def __init__(self, r, alpha, dropout, n_out=2,
-                 vq="/home/mat/scratch/neurolm_ckpt/checkpoints/VQ.pt", random_init=False):
+                 vq="/home/mat/scratch/neurolm_ckpt/checkpoints/VQ.pt", random_init=False,
+                 ch_names=None):
         super().__init__()
         sys.path.insert(0, "/home/mat/projects/NeuroLM")
         import extract_neurolm_embeddings as en
         from dataset import standard_1020
         self.en = en
-        self.chan_idx = [standard_1020.index(c) for c in en.CH19_NL]
+        if ch_names is None:
+            names = en.CH19_NL
+        else:  # external montages: map through NeuroLM's channel aliases
+            names = [en._NL.get(c, c).upper() for c in ch_names]
+        self.chan_idx = [standard_1020.index(c) for c in names]
         self.enc = en._load_vq_encoder(vq, "cpu", random_init=random_init)
         for p in self.enc.parameters():
             p.requires_grad_(False)
@@ -157,13 +162,13 @@ class NeuroLMClassifier(nn.Module):
         return self.head(feats)
 
 
-def build_model(model_key, cfg, n_out=2, random_init=False):
+def build_model(model_key, cfg, n_out=2, random_init=False, ch_names=None):
     if model_key == "moirai":
         return MoiraiClassifier(cfg["r"], cfg["alpha"], cfg["dropout"], n_out,
                                 random_init=random_init)
     if model_key == "neurolm":
         return NeuroLMClassifier(cfg["r"], cfg["alpha"], cfg["dropout"], n_out,
-                                 random_init=random_init)
+                                 random_init=random_init, ch_names=ch_names)
     raise ValueError(model_key)
 
 
@@ -174,11 +179,11 @@ def _sf_opt(params, lr):
 
 
 def train_eval(model_key, cfg, strategy, Xtr, ytr, Xte, device, batch=16, max_epochs=MAX_EPOCHS,
-               random_init=False, loss_log=None):
+               random_init=False, loss_log=None, ch_names=None):
     """Train LoRA on (Xtr, ytr); return P(class=1) on Xte. Scoring is done by ft_cv.
     If loss_log is a dict, per-epoch mean train losses are stored under 'lp'/'ft'."""
     from sklearn.utils.class_weight import compute_class_weight
-    net = build_model(model_key, cfg, random_init=random_init).to(device)
+    net = build_model(model_key, cfg, random_init=random_init, ch_names=ch_names).to(device)
 
     cw = compute_class_weight("balanced", classes=np.unique(ytr), y=ytr)
     crit = nn.CrossEntropyLoss(weight=torch.tensor(cw, dtype=torch.float32, device=device))

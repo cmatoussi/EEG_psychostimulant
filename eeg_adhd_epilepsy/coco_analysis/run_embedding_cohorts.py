@@ -25,7 +25,8 @@ import cohorts  # noqa: E402
 LEVEL     = "epoch_level"
 N_SPLITS  = 5
 # All models with extracted embeddings; lighter dims first, eegpt (2048-d) last.
-MODELS     = ["signaljepa", "labram", "cbramod", "luna", "biot", "bendr", "reve", "eegpt"]
+MODELS     = ["signaljepa", "labram", "cbramod", "luna", "biot", "bendr", "reve", "eegpt",
+              "moirai", "neurolm", "ubm"]
 CONDITIONS = ["EO_baseline", "EC_baseline"]
 
 HEADS = {

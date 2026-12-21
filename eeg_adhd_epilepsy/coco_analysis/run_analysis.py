@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 from pathlib import Path
 
 import mne
@@ -257,7 +258,8 @@ def load_precomputed_embeddings(
     model_key = analysis_cfg["model_key"]
     target_col = analysis_cfg.get("target_col", "epilepsy")
     level = analysis_cfg.get("embedding_level", "epoch")  # epoch | recording | subject
-    emb_root = Path(config.get("paths", {}).get("embeddings_root", _EMBEDDINGS_ROOT))
+    emb_root = Path(os.environ.get("EMB_FLAT_DIR")
+                    or config.get("paths", {}).get("embeddings_root", _EMBEDDINGS_ROOT))
 
     conditions = signal_cfg.get("conditions") or ["EO_baseline"]
     condition = conditions[0]  # one condition per job
@@ -275,7 +277,13 @@ def load_precomputed_embeddings(
         raise ValueError(f"No 'embedding_*' columns in {emb_path}; got {list(df.columns)[:10]}")
 
     # Attach labels: embeddings 'subject' <-> cohort 'study_id'.
+    if "subject" not in df.columns and "study_id" in df.columns:
+        df = df.rename(columns={"study_id": "subject"})
     df["subject"] = df["subject"].astype(str)
+    # some embedding CSVs ship a stale label column -> drop so the merged
+    # target always comes from the (corrected) label_df
+    if target_col in df.columns:
+        df = df.drop(columns=[target_col])
     label_df = label_df.copy()
     label_df["study_id"] = label_df["study_id"].astype(str)
     label_sub = label_df[["study_id", target_col]].drop_duplicates(subset=["study_id"])
@@ -301,7 +309,10 @@ def load_eeg_epochs(
     config: dict, label_df: pd.DataFrame
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Load preprocessed EEG epoch .fif files for every subject in label_df."""
-    data_root = Path(config["paths"]["data_root"])
+    # preproc epochs were bundled into tar shards (2026-12-04); jobs stage them
+    # into $SLURM_TMPDIR and point here via EEG_PREPROC_DIR
+    data_root = Path(os.environ.get("EEG_PREPROC_DIR",
+                                    config["paths"]["data_root"]))
     signal_cfg = config.get("signal", {})
     epoch_desc = signal_cfg.get("epoch_desc", "base")
     ch_names = signal_cfg.get("ch_names")
