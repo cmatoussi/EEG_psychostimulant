@@ -59,11 +59,15 @@ def main():
             FoundationEmbeddingExtractor)
         from coco_pipe.decoding._specs import SignalMetadata
         sig = {"sfreq": 200.0, "ch_names": ch}
-        gkey = np.arange(len(X)).astype(str)   # row index: survives re-windowing
+        # composite group key: survives LaBraM's within-group re-windowing
+        # (concat happens within subject x sleep state, zenodo-style) and lets
+        # every metadata field be recovered per output window
+        gkey = np.array([f"{s}||{sa}||{yr}||{yd}" for s, sa, yr, yd in zip(
+            subj, meta["sleep_awake"], meta["y_response"], meta["y_diagnosis"])])
         Xp, _, gp, chn = _prep_model_data(X.astype(np.float32),
                                           np.zeros(len(X), int), gkey,
                                           args.model, sig)
-        idx = np.asarray(gp).astype(int)
+        gp = np.asarray(gp).astype(str)
         bkw = {"fill_missing_channels": True} if args.model == "biot" else None
         ext = FoundationEmbeddingExtractor(args.model, device="auto",
                                            batch_size=args.batch,
@@ -72,21 +76,25 @@ def main():
                           signal_metadata=SignalMetadata(sfreq=200.0,
                                                          ch_names=list(chn)))
         E = np.asarray(res.window_embeddings)
-        if len(E) != len(idx):                 # extractor dropped windows
+        if len(E) != len(gp):                  # extractor dropped windows
             widx = np.asarray(res.window_index).astype(int)
-            idx = idx[widx]
+            gp = gp[widx]
             print(f"  kept {len(E)}/{len(widx)} windows", flush=True)
+        parts = np.array([g.split("||") for g in gp])
+        subj_out = parts[:, 0]
+        meta_out = {"sleep_awake": parts[:, 1],
+                    "y_response": parts[:, 2].astype(int),
+                    "y_diagnosis": parts[:, 3].astype(int)}
     else:
         from zenodo_extract import EXTRACTORS
         E = EXTRACTORS[args.model](X, subj, ch, args.batch)
-        idx = np.arange(len(X))
+        subj_out, meta_out = subj, meta
 
     E = np.asarray(E, dtype=np.float32)
-    assert len(E) == len(idx)
+    assert len(E) == len(subj_out)
     tag = "_smoke" if args.smoke else ""
     np.savez_compressed(out / f"{args.model}_{args.subset}{tag}.npz",
-                        E=E, subject=subj[idx],
-                        **{k: v[idx] for k, v in meta.items()})
+                        E=E, subject=subj_out, **meta_out)
     print(f"--> wrote {args.model}_{args.subset}{tag}.npz  E {E.shape}", flush=True)
 
 
