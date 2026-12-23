@@ -67,7 +67,8 @@ def process_edf(fp):
     raw.filter(0.5, 40.0, verbose="ERROR")
     if raw.info["sfreq"] != FS_OUT:
         raw.resample(FS_OUT, verbose="ERROR")
-    sig = raw.get_data().astype(np.float32)       # volts
+    sig = raw.get_data(units="uV").astype(np.float32)   # microvolts
+    # (coco-pipe backends and the zenodo npz convention expect uV)
     n = int(EPOCH_S * FS_OUT)
     k = sig.shape[1] // n
     return sig[:, :k * n].reshape(len(CH19), k, n).transpose(1, 0, 2)
