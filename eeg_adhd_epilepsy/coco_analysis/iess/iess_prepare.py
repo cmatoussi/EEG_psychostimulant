@@ -36,11 +36,16 @@ FS_OUT, EPOCH_S = 200.0, 10
 
 
 def norm_ch(name):
-    """'EEG Fp1-Ref' -> 'Fp1'; 'EEG FZ-Ref' -> 'Fz'."""
-    n = name.replace("EEG ", "").replace("-Ref", "").replace("-REF", "").strip()
-    return {"FZ": "Fz", "CZ": "Cz", "PZ": "Pz", "FP1": "Fp1", "FP2": "Fp2"}.get(
-        n.upper(), n[0].upper() + n[1:].lower() if n.upper() in
-        {c.upper() for c in CH19} else n)
+    """'EEG Fp1-Ref' -> 'Fp1'; 'EEG FZ-Ref' -> 'Fz'; 'POL  T4' -> 'T4'.
+
+    Some clinical exports route scalp electrodes through POL aux inputs
+    ('POL O2', 'POL  T4'); stripping the prefix recovers them. The aux
+    anterior-temporal pair T1/T2 ('POL TI'/'POL T2') normalizes to names
+    outside CH19 and is therefore never picked."""
+    n = " ".join(name.replace("EEG ", "").replace("POL ", "")
+                 .replace("-Ref", "").replace("-REF", "").split())
+    canon = {c.upper(): c for c in CH19}
+    return canon.get(n.upper(), n)
 
 
 def process_edf(fp):
